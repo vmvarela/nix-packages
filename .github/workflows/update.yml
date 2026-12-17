@@ -5,19 +5,14 @@ on:
   schedule:
     - cron: "47 5 * * *"
   repository_dispatch:
-    types: [update-sql-pipe, update-damas, update-ztd, update-zepp-life]
+    types: [update-package, update-sql-pipe, update-damas, update-ztd, update-zepp-life]
   workflow_dispatch:
     inputs:
       package:
         description: "Package whose release triggered the update"
         required: true
         default: sql-pipe
-        type: choice
-        options:
-          - sql-pipe
-          - damas
-          - ztd
-          - zepp-life
+        type: string
       version:
         description: "Release version without v; leave empty to use latest stable"
         required: false
@@ -32,7 +27,7 @@ on:
 # publisher changes (for example when a new package lands). Keep it a full SHA:
 # never point it at a branch, or a dispatch would publish unreviewed publisher code.
 env:
-  PACKAGE_DISTRIBUTION_SHA: 45054389afb720f5f3edce28fc82e8ca82215085
+  PACKAGE_DISTRIBUTION_SHA: 4b257f29aa62ff493f526276cc02916309b65a2f
 
 concurrency:
   group: versions
@@ -62,44 +57,16 @@ jobs:
           node-version: 24
 
       - name: Resolve target and version
-        id: vars
-        # A scheduled run has no package event; the publish step walks the catalog instead.
         if: github.event_name != 'schedule'
+        id: vars
         shell: bash
         env:
           EVENT_ACTION: ${{ github.event.action }}
-          INPUT_PACKAGE: ${{ github.event.inputs.package }}
-          REQUESTED_VERSION: ${{ github.event.client_payload.version || github.event.inputs.version }}
+          EVENT_PACKAGE: ${{ github.event.client_payload.package }}
+          INPUT_PACKAGE: ${{ inputs.package }}
+          REQUESTED_VERSION: ${{ github.event.client_payload.version || inputs.version }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-
-          case "${EVENT_ACTION:-${INPUT_PACKAGE:-}}" in
-            update-sql-pipe|sql-pipe) target="sql-pipe" ;;
-            update-damas|damas) target="damas" ;;
-            update-ztd|ztd) target="ztd" ;;
-            update-zepp-life|zepp-life) target="zepp-life" ;;
-            *) echo "::error::Unknown package update event."; exit 1 ;;
-          esac
-
-          catalog="publisher/catalog/${target}.json"
-          repo="$(jq -r '.repo' "$catalog")"
-          version="${REQUESTED_VERSION:-}"
-          version="${version#v}"
-          if [[ -z "$version" ]]; then
-            version="$(gh api "repos/${repo}/releases/latest" --jq .tag_name)"
-            version="${version#v}"
-          fi
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Not a stable release version for ${target}: ${version}"
-            exit 1
-          fi
-
-          {
-            echo "target=${target}"
-            echo "catalog=${catalog}"
-            echo "version=${version}"
-          } >> "$GITHUB_OUTPUT"
+        run: bash publisher/scripts/resolve-update.sh nix "$GITHUB_REPOSITORY"
 
       - name: Write versions.json
         id: publish
